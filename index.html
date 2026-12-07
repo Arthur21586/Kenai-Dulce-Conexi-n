@@ -73,8 +73,10 @@ body.locked .app{display:none!important}
   <div class="logo" style="margin-bottom:16px">B</div>
   <h1 id="loginBrand">Dulcería Boss</h1>
   <p class="muted">Inicia sesión para entrar al sistema.</p>
-  <label for="loginUsername">Usuario</label>
-  <input id="loginUsername" name="username" autocomplete="username" required value="admin" placeholder="Escribe tu usuario">
+  <label for="loginUsername">Selecciona tu usuario</label>
+  <select id="loginUsername" name="username" autocomplete="username" required>
+   <option value="">Selecciona un usuario…</option>
+  </select>
   <label for="loginPassword">Contraseña</label>
   <input id="loginPassword" name="password" type="password" autocomplete="current-password" required placeholder="Escribe tu contraseña">
   <div id="loginError" class="dangertext" role="alert" style="margin-top:10px"></div>
@@ -326,7 +328,15 @@ function go(view){
  $('#pageTitle').textContent=({dashboard:'Inicio',pos:'Punto de venta',inventory:'Inventario',promotions:'Promociones y cupones',stockmoves:'Entradas y salidas',sales:'Historial de ventas',raffle:'Rifa navideña',internetPasswords:'Contraseñas del internet',expenses:'Gastos',withdrawals:'Retiros de caja',investments:'Inversiones y abonos',cash:'Corte de caja',cuts:'Historial de cortes',reports:'Reportes',appearance:'Personalización',settings:'Configuración',users:'Usuarios y contraseñas'})[view]||view;
  $('#app').classList.remove('menuopen');render(view);if(view==='inventory'){requestAnimationFrame(()=>$('#invSearch')?.focus({preventScroll:true}))}if(view==='pos'){requestAnimationFrame(()=>{const search=$('#posSearch');if(search){search.focus({preventScroll:true});search.select()}})}
 }
+function populateLoginUsers(){
+ const select=$('#loginUsername');if(!select)return;
+ const previous=select.value;
+ const options=[{username:db.auth.admin.username,name:db.auth.admin.name||'Administrador',label:`${db.auth.admin.name||'Administrador'} · ${db.auth.admin.username}`},...(db.auth.users||[]).map(u=>({username:u.username,name:u.name||u.username,label:`${u.name||u.username} · ${u.username}`}))];
+ select.innerHTML='<option value="">Selecciona un usuario…</option>'+options.map(u=>`<option value="${esc(u.username)}">${esc(u.label)}</option>`).join('');
+ if(options.some(u=>u.username===previous))select.value=previous;
+}
 function applyRole(){
+ populateLoginUsers();
  const admin=currentUser&&currentUser.role==='admin';
  $$('#nav button').forEach(b=>{const v=b.dataset.view;b.classList.toggle('hidden',!admin&&!canAccessView(v));});
  $$('[data-admin-only]').forEach(el=>el.classList.toggle('hidden',!admin));
@@ -346,9 +356,25 @@ function login(username,password){
   if(seller)currentUser={username:seller.username,name:seller.name||seller.username,role:'seller',id:seller.id,permissions:sellerPermissions(seller)};
  }
  if(!currentUser)return false;
+ try{sessionStorage.setItem('kenai_pos_session_v1',JSON.stringify({role:currentUser.role,username:currentUser.username,id:currentUser.id||null}));}catch(e){}
  $('#loginError').textContent='';$('#loginPassword').value='';applyRole();return true;
 }
-function logout(){currentUser=null;cart=[];renderCart();$('#loginForm').reset();$('#loginError').textContent='';applyRole();$('#loginUsername').focus();}
+function restoreSession(){
+ try{
+  const saved=JSON.parse(sessionStorage.getItem('kenai_pos_session_v1')||'null');
+  if(!saved)return false;
+  if(saved.role==='admin'&&String(saved.username).toLowerCase()===String(db.auth.admin.username).toLowerCase()){
+   currentUser={username:db.auth.admin.username,name:db.auth.admin.name||'Administrador',role:'admin'};return true;
+  }
+  if(saved.role==='seller'){
+   const seller=db.auth.users.find(u=>(saved.id&&u.id===saved.id)||String(u.username).toLowerCase()===String(saved.username).toLowerCase());
+   if(seller){currentUser={username:seller.username,name:seller.name||seller.username,role:'seller',id:seller.id,permissions:sellerPermissions(seller)};return true;}
+  }
+  sessionStorage.removeItem('kenai_pos_session_v1');
+ }catch(e){try{sessionStorage.removeItem('kenai_pos_session_v1')}catch(_){}}
+ return false;
+}
+function logout(){try{sessionStorage.removeItem('kenai_pos_session_v1')}catch(e){}currentUser=null;cart=[];renderCart();$('#loginForm').reset();$('#loginError').textContent='';populateLoginUsers();applyRole();$('#loginUsername').focus();}
 function requireAdmin(){if(currentUser?.role!=='admin'){toast('Esta función es exclusiva del administrador.');return false;}return true;}
 function renderUsers(){
  if(!canAccessView('users'))return;
@@ -721,6 +747,7 @@ $('#appearanceLogoPlacement').onchange=()=>{const a=getAppearance();a.logoPlacem
 $('#appearanceLogoSize').onchange=()=>{const a=getAppearance();a.logoSize=$('#appearanceLogoSize').value};
 $('#removeAppearanceLogo').onclick=()=>{if(!canAccessView('appearance'))return toast('No tienes permiso para personalización.');const a=getAppearance();a.logo='';$('#appearanceLogoFile').value='';$('#appearanceLogoPreview').src='';$('#appearanceLogoPreview').classList.add('hidden');$('#appearanceLogoEmpty').classList.remove('hidden');saveAppearance();renderAppearance()};
 $('#appearanceLogoFile').onchange=e=>{if(!canAccessView('appearance'))return toast('No tienes permiso para personalización.');const file=e.target.files&&e.target.files[0];if(!file)return;if(!file.type.startsWith('image/')){toast('Selecciona un archivo de imagen.');return}const reader=new FileReader();reader.onload=()=>{const img=new Image();img.onload=()=>{const canvas=document.createElement('canvas'),scale=Math.min(1,700/Math.max(img.width,img.height));canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.82);const a=getAppearance();a.logo=data;$('#appearanceLogoPreview').src=data;$('#appearanceLogoPreview').classList.remove('hidden');$('#appearanceLogoEmpty').classList.add('hidden');saveAppearance()};img.onerror=()=>toast('No se pudo abrir la imagen.');img.src=reader.result};reader.readAsDataURL(file)};
+$('#loginUsername').addEventListener('change',()=>$('#loginPassword').focus());
 $('#loginForm').addEventListener('submit',e=>{e.preventDefault();if(!login($('#loginUsername').value,$('#loginPassword').value))$('#loginError').textContent='Usuario o contraseña incorrectos.'});
 $('#logoutBtn').onclick=logout;
 $('#adminAccountForm').addEventListener('submit',e=>{
@@ -751,7 +778,7 @@ $('#usersRows').addEventListener('click',e=>{
  if(del){const u=db.auth.users.find(x=>x.id===del.dataset.deleteUser);if(u&&confirm(`¿Eliminar el usuario vendedor ${u.username}?`)){db.auth.users=db.auth.users.filter(x=>x.id!==u.id);save();renderUsers();toast('Vendedor eliminado.');}}
 });
 window.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();go('pos');$('#posSearch').focus()}});
-if(!db.settings.appearance)db.settings.appearance=defaultAppearance();applyAppearance();save();renderAll();applyRole();setInterval(()=>{$('#clock').textContent=new Date().toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit',second:'2-digit'})},1000);
+if(!db.settings.appearance)db.settings.appearance=defaultAppearance();applyAppearance();save();renderAll();restoreSession();applyRole();setInterval(()=>{$('#clock').textContent=new Date().toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit',second:'2-digit'})},1000);
 })();
 </script>
 </body>
